@@ -1,0 +1,23 @@
+{
+  "name": "museum-p2p-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Minimal auth backend: accounts + signed JWTs that peers can verify. No museum data goes through here.",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/index.js",
+    "start": "node src/index.js",
+    "keygen": "node scripts/keygen.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "jose": "^6.2.19"
+  }
+}
