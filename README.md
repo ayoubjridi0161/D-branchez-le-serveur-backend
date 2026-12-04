@@ -45,64 +45,6 @@ higher `counter` and a better `value` than their stored best. Commits for one ga
 Rules: username 3–24 chars `[A-Za-z0-9_.-]`, unique case-insensitively; password 8–128 chars.
 Login and register are rate-limited (20 attempts / 15 min / IP). Body limit 4 KB. CORS restricted to `CORS_ORIGINS`.
 
-## Why ES256 + JWKS (and not a shared secret)
-
-The P2P limitation we fix (see `p2p-limitations` §2.3): on a public relay anyone can join a room and write
-"author: Alice". With **asymmetric** tokens, the server signs with its private key and **every browser
-verifies with the public key** — offline, without calling the server for each message.
-
-`sessionKey` closes the remaining hole: a token copied from the shared Yjs doc could be replayed by someone
-else. So at login the browser generates its own key pair and sends the **public** half; the server puts it in
-the token (`cnf.jwk`). Each P2P entry is then signed with the browser's private key, and peers accept it only if
-that signature matches the key inside a valid token.
-
-## Frontend integration (for the frontend team)
-
-```ts
-// 1. Login: create a session key pair, keep the private key in memory/IndexedDB (not extractable)
-const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
-const { kty, crv, x, y } = await crypto.subtle.exportKey('jwk', keys.publicKey)
-const res = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/login`, {
-  method: 'POST', headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ username, password, sessionKey: { kty, crv, x, y } }),
-})
-const { token } = await res.json()
-
-// 2. Writing a guestbook entry: attach the token + a signature of the content
-const content = JSON.stringify({ id, text, ts })
-const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, new TextEncoder().encode(content))
-entries.push([{ content, token, sig: btoa(String.fromCharCode(...new Uint8Array(sig))) }])
-
-// 3. Displaying entries from peers: verify, and take the author from the token, never from the entry
-import { createRemoteJWKSet, jwtVerify, importJWK } from 'jose'
-const JWKS = createRemoteJWKSet(new URL(`${import.meta.env.VITE_API_URL}/.well-known/jwks.json`)) // cached
-async function verifyEntry(e) {
-  const { payload } = await jwtVerify(e.token, JWKS, { issuer: 'museum-p2p-auth', audience: 'museum-p2p' })
-  const key = await importJWK({ ...payload.cnf.jwk, alg: 'ES256' }, 'ES256')
-  const sig = Uint8Array.from(atob(e.sig), (c) => c.charCodeAt(0))
-  const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, new TextEncoder().encode(e.content))
-  if (!ok) throw new Error('bad signature')
-  return { ...JSON.parse(e.content), author: payload.username } // verified author
-}
-```
-
-Unverified entries should be hidden (or shown as "unverified"). Note `jwtVerify` checks expiry: if old entries
-must stay visible after the token expires, verify with `{ currentDate: new Date(entryTs) }` instead.
-
-## Deploy for free
-
-1. **Database — Turso** (free plan, no credit card): create a DB, then set
-   `DATABASE_URL=libsql://<db>-<org>.turso.io` and `DATABASE_AUTH_TOKEN=<token>`.
-   Needed because free web hosts wipe their disk on restart, which would delete a local SQLite file.
-2. **API — any Docker host or Node host.** `render.yaml` (repo root) is a ready Blueprint for Render's free
-   instance (it sleeps when idle: first request after a pause is slow — open `/health` before the demo).
-   Set `JWT_PRIVATE_KEY` (`npm run keygen`), `CORS_ORIGINS` (your frontend URL), the two DB variables.
-   The app reads `PORT`, binds `0.0.0.0`, needs no volume and no Compose.
-3. **Frontend** stays static (Cloudflare Pages / GitHub Pages / Netlify) with `VITE_API_URL` set to the API URL.
-
-If the API is down or asleep, P2P still works — only new logins are blocked, and already-issued tokens keep
-verifying in browsers (the JWKS is cached).
-
 ## Environment variables
 
 | Variable | Default | Notes |
